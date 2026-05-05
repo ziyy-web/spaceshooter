@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Space Shooter Galactic</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0a0a0a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            background: radial-gradient(circle, #1b2735 0%, #090a0f 100%);
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            color: white;
+            user-select: none;
+        }
+        .menu-screen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 2rem;
+            border-radius: 1rem;
+            border: 2px solid #3b82f6;
+            pointer-events: auto;
+            min-width: 300px;
+        }
+        .btn {
+            background: #3b82f6;
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 1rem;
+            transition: all 0.2s;
+        }
+        .btn:hover {
+            background: #2563eb;
+            transform: scale(1.05);
+        }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 20px;
+            pointer-events: auto;
+        }
+        .touch-btn {
+            width: 70px;
+            height: 70px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            -webkit-user-select: none;
+        }
+        @media (min-width: 768px) {
+            #controls { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="hud" class="p-4 flex justify-between items-center opacity-0 transition-opacity duration-500">
+            <div>
+                <p class="text-xl font-bold">Skor: <span id="scoreVal">0</span></p>
+                <p class="text-sm text-blue-400">Level: <span id="levelVal">1</span></p>
+            </div>
+            <div id="livesContainer" class="flex gap-2">
+                <!-- Nyawa akan muncul di sini -->
+            </div>
+        </div>
+
+        <!-- Layar Utama -->
+        <div id="startScreen" class="menu-screen">
+            <h1 class="text-4xl font-bold mb-4 text-blue-500">SPACE SHOOTER</h1>
+            <p class="mb-4 text-gray-300">Hancurkan musuh dan bertahanlah!</p>
+            <div class="text-sm text-gray-400 mb-6">
+                PC: Gunakan Panah/WASD & Spasi<br>
+                Mobile: Gunakan Joystick Virtual
+            </div>
+            <button class="btn" onclick="startGame()">Mulai Game</button>
+        </div>
+
+        <!-- Layar Game Over -->
+        <div id="gameOverScreen" class="menu-screen hidden">
+            <h2 class="text-3xl font-bold mb-2 text-red-500">GAME OVER</h2>
+            <p class="text-xl mb-4">Skor Akhir: <span id="finalScore">0</span></p>
+            <button class="btn" onclick="startGame()">Main Lagi</button>
+        </div>
+
+        <!-- Kontrol Mobile -->
+        <div id="controls">
+            <div class="flex gap-4">
+                <div class="touch-btn" id="btnLeft">←</div>
+                <div class="touch-btn" id="btnRight">→</div>
+            </div>
+            <div class="touch-btn bg-red-600/40" id="btnFire">🔥</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreVal = document.getElementById('scoreVal');
+        const levelVal = document.getElementById('levelVal');
+        const livesContainer = document.getElementById('livesContainer');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScore = document.getElementById('finalScore');
+        const hud = document.getElementById('hud');
+
+        // Game State
+        let gameActive = false;
+        let score = 0;
+        let level = 1;
+        let lives = 3;
+        let particles = [];
+        let enemies = [];
+        let bullets = [];
+        let player;
+        let keys = {};
+        let lastFireTime = 0;
+
+        // Inisialisasi Canvas
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Keyboard Listener
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // Mobile Controls
+        const mobileControls = {
+            left: false,
+            right: false,
+            fire: false
+        };
+
+        document.getElementById('btnLeft').addEventListener('touchstart', (e) => { e.preventDefault(); mobileControls.left = true; });
+        document.getElementById('btnLeft').addEventListener('touchend', () => mobileControls.left = false);
+        document.getElementById('btnRight').addEventListener('touchstart', (e) => { e.preventDefault(); mobileControls.right = true; });
+        document.getElementById('btnRight').addEventListener('touchend', () => mobileControls.right = false);
+        document.getElementById('btnFire').addEventListener('touchstart', (e) => { e.preventDefault(); mobileControls.fire = true; });
+        document.getElementById('btnFire').addEventListener('touchend', () => mobileControls.fire = false);
+
+        class Player {
+            constructor() {
+                this.width = 40;
+                this.height = 40;
+                this.x = canvas.width / 2 - this.width / 2;
+                this.y = canvas.height - 100;
+                this.speed = 7;
+                this.color = '#3b82f6';
+            }
+
+            draw() {
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                
+                // Pesawat Sederhana (SVG Style)
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.moveTo(this.x + this.width / 2, this.y);
+                ctx.lineTo(this.x + this.width, this.y + this.height);
+                ctx.lineTo(this.x, this.y + this.height);
+                ctx.closePath();
+                ctx.fill();
+
+                // Cockpit
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(this.x + this.width / 2 - 4, this.y + 15, 8, 10);
+                
+                ctx.shadowBlur = 0;
+            }
+
+            update() {
+                if (keys['ArrowLeft'] || keys['KeyA'] || mobileControls.left) this.x -= this.speed;
+                if (keys['ArrowRight'] || keys['KeyD'] || mobileControls.right) this.x += this.speed;
+                
+                // Batasan layar
+                if (this.x < 0) this.x = 0;
+                if (this.x > canvas.width - this.width) this.x = canvas.width - this.width;
+
+                if ((keys['Space'] || mobileControls.fire) && Date.now() - lastFireTime > 200) {
+                    this.shoot();
+                    lastFireTime = Date.now();
+                }
+            }
+
+            shoot() {
+                bullets.push(new Bullet(this.x + this.width / 2 - 2, this.y));
+            }
+        }
+
+        class Bullet {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 4;
+                this.height = 15;
+                this.speed = 10;
+                this.color = '#fbbf24';
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+            }
+
+            update() {
+                this.y -= this.speed;
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.width = 35 + Math.random() * 20;
+                this.height = 30;
+                this.x = Math.random() * (canvas.width - this.width);
+                this.y = -50;
+                this.speed = (2 + Math.random() * 2) * (1 + level * 0.1);
+                this.color = `hsl(${Math.random() * 360}, 70%, 50%)`;
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x + this.width, this.y);
+                ctx.lineTo(this.x + this.width / 2, this.y + this.height);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            update() {
+                this.y += this.speed;
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.size = Math.random() * 3 + 1;
+                this.speedX = (Math.random() - 0.5) * 6;
+                this.speedY = (Math.random() - 0.5) * 6;
+                this.alpha = 1;
+            }
+
+            draw() {
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.alpha -= 0.02;
+            }
+        }
+
+        function spawnEnemy() {
+            if (gameActive && Math.random() < 0.03 + (level * 0.005)) {
+                enemies.push(new Enemy());
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function updateLivesUI() {
+            livesContainer.innerHTML = '';
+            for (let i = 0; i < lives; i++) {
+                livesContainer.innerHTML += '❤️';
+            }
+        }
+
+        function startGame() {
+            gameActive = true;
+            score = 0;
+            level = 1;
+            lives = 3;
+            enemies = [];
+            bullets = [];
+            particles = [];
+            player = new Player();
+            
+            scoreVal.innerText = score;
+            levelVal.innerText = level;
+            updateLivesUI();
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            hud.classList.remove('opacity-0');
+            
+            animate();
+        }
+
+        function gameOver() {
+            gameActive = false;
+            hud.classList.add('opacity-0');
+            gameOverScreen.classList.remove('hidden');
+            finalScore.innerText = score;
+        }
+
+        function animate() {
+            if (!gameActive) return;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw Starfield (Simple)
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+            for(let i=0; i<10; i++) {
+                ctx.fillRect(Math.random()*canvas.width, Math.random()*canvas.height, 2, 2);
+            }
+
+            player.draw();
+            player.update();
+
+            spawnEnemy();
+
+            // Update Bullets
+            bullets.forEach((bullet, bIndex) => {
+                bullet.draw();
+                bullet.update();
+                if (bullet.y < 0) bullets.splice(bIndex, 1);
+            });
+
+            // Update Particles
+            particles.forEach((particle, pIndex) => {
+                particle.draw();
+                particle.update();
+                if (particle.alpha <= 0) particles.splice(pIndex, 1);
+            });
+
+            // Update Enemies
+            enemies.forEach((enemy, eIndex) => {
+                enemy.draw();
+                enemy.update();
+
+                // Tabrakan dengan Player
+                if (
+                    enemy.x < player.x + player.width &&
+                    enemy.x + enemy.width > player.x &&
+                    enemy.y < player.y + player.height &&
+                    enemy.y + enemy.height > player.y
+                ) {
+                    createExplosion(player.x + player.width/2, player.y + player.height/2, '#ff0000');
+                    enemies.splice(eIndex, 1);
+                    lives--;
+                    updateLivesUI();
+                    if (lives <= 0) gameOver();
+                }
+
+                // Cek jika musuh lewat bawah
+                if (enemy.y > canvas.height) {
+                    enemies.splice(eIndex, 1);
+                }
+
+                // Tabrakan dengan Peluru
+                bullets.forEach((bullet, bIndex) => {
+                    if (
+                        bullet.x < enemy.x + enemy.width &&
+                        bullet.x + bullet.width > enemy.x &&
+                        bullet.y < enemy.y + enemy.height &&
+                        bullet.y + bullet.height > enemy.y
+                    ) {
+                        createExplosion(enemy.x + enemy.width/2, enemy.y + enemy.height/2, enemy.color);
+                        enemies.splice(eIndex, 1);
+                        bullets.splice(bIndex, 1);
+                        score += 10;
+                        scoreVal.innerText = score;
+                        
+                        // Level Up setiap 200 poin
+                        if (score % 200 === 0) {
+                            level++;
+                            levelVal.innerText = level;
+                        }
+                    }
+                });
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        // Jalankan resize saat pertama kali
+        resize();
+
+    </script>
+</body>
+</html>
